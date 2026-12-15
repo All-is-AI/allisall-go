@@ -494,6 +494,36 @@ func TestIngestEncoding(t *testing.T) {
 		}
 	})
 
+	t.Run("cache counts, sent as given even over tokens_in", func(t *testing.T) {
+		// The API judges the counts against tokens_in; the SDK sends them.
+		e := smallEvent(0)
+		e.TokensIn = new(int64(10))
+		e.TokensInCacheRead = new(int64(8))
+		e.TokensInCacheWrite = new(int64(4))
+		e.TokensInCacheWriteLong = new(int64(0))
+		h := newHarness(t, nil)
+		if _, err := h.client.Events.Ingest(context.Background(), []EventInput{e}); err != nil {
+			t.Fatalf("Ingest: %v", err)
+		}
+		body := string(h.transport.get(0).body)
+		want := `"tokens_in":10,"tokens_in_cache_read":8,"tokens_in_cache_write":4,"tokens_in_cache_write_long":0`
+		if !strings.Contains(body, want) {
+			t.Errorf("body %s lacks %s", body, want)
+		}
+	})
+
+	t.Run("cache counts left nil are not sent", func(t *testing.T) {
+		e := smallEvent(0)
+		e.TokensIn = new(int64(10))
+		h := newHarness(t, nil)
+		if _, err := h.client.Events.Ingest(context.Background(), []EventInput{e}); err != nil {
+			t.Fatalf("Ingest: %v", err)
+		}
+		if body := string(h.transport.get(0).body); strings.Contains(body, "cache") {
+			t.Errorf("body %s holds a cache count, which was not set", body)
+		}
+	})
+
 	refused := []struct {
 		name  string
 		event func() EventInput

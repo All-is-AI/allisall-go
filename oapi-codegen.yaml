@@ -42,5 +42,9 @@ output-options:
     - FieldError
     - EventBatch
     - IngestResult
+    # A union of the snapshot's two versions. The generated union would
+    # import oapi-codegen's runtime module and cannot choose a version, so
+    # snapshot.go declares it by hand.
+    - CalculationSnapshot
   overlay:
     path: overlay.yaml

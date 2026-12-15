@@ -110,7 +110,7 @@ describe("the pre-load step", { skip }, () => {
     }
   });
 
-  it("generates 114 schema types, ClientRecord among them and no scalar", () => {
+  it("generates 125 schema types, ClientRecord among them and no scalar", () => {
     const config = parse(
       readFileSync(join(packageDir, "oapi-codegen.yaml"), "utf8"),
     );
@@ -118,7 +118,7 @@ describe("the pre-load step", { skip }, () => {
     const names = Object.keys(out.components.schemas).filter(
       (n) => !excluded.includes(n),
     );
-    assert.equal(names.length, 114);
+    assert.equal(names.length, 125);
     assert.ok(names.includes("ClientRecord"));
     for (const name of [
       "Workspace",
@@ -173,28 +173,50 @@ describe("the pre-load step", { skip }, () => {
     );
   });
 
-  it("makes an integer of one value a plain integer", () => {
-    const version =
-      out.components.schemas.CalculationSnapshot.allOf[0].properties
+  it("makes an integer const or enum a plain integer", () => {
+    // A calculation snapshot's version is a const in each branch, and the
+    // public report's an enum of both.
+    for (const name of ["CalculationSnapshotV1", "CalculationSnapshotV2"]) {
+      const version =
+        out.components.schemas[name].allOf[0].properties.snapshot_version;
+      assert.deepEqual(version, { type: "integer" }, name);
+    }
+    const publicVersion =
+      out.components.schemas.PublicReport.properties.snapshot.properties
         .snapshot_version;
-    assert.deepEqual(version, { type: "integer" });
-    // The spec writes it as a const; a one-value enum is dropped the same
-    // way, and an integer enum of two values is kept.
+    assert.equal(publicVersion.type, "integer");
+    assert.equal(publicVersion.enum, undefined);
+    // A const on another member is dropped the same way.
     const changed = freshSpec();
-    const props = changed.components.schemas.ClientEventList.properties;
-    props.total = { type: "integer", enum: [1] };
-    props.page = { type: "integer", enum: [1, 2] };
+    changed.components.schemas.ClientEventList.properties.total = {
+      type: "integer",
+      const: 1,
+    };
     const rewritten = preload(changed, sdkOperations(changed));
-    const { total, page } =
-      rewritten.components.schemas.ClientEventList.properties;
-    assert.deepEqual(total, { type: "integer" });
-    assert.deepEqual(page.enum, [1, 2]);
+    assert.deepEqual(
+      rewritten.components.schemas.ClientEventList.properties.total,
+      { type: "integer" },
+    );
   });
 
-  it("generates no type for an integer of one value", () => {
+  it("refuses an integer enum on any member but snapshot_version", () => {
+    for (const values of [[1], [1, 2]]) {
+      const changed = freshSpec();
+      changed.components.schemas.ClientEventList.properties.page = {
+        type: "integer",
+        enum: values,
+      };
+      assert.throws(
+        () => preload(changed, sdkOperations(changed)),
+        /ClientEventList\/properties\/page is an integer enum/,
+      );
+    }
+  });
+
+  it("generates no type for an integer const or enum", () => {
     const types = committed()[OUTPUTS.types];
     assert.doesNotMatch(types, /SnapshotVersion(N1| int$)/m);
-    assert.match(types, /SnapshotVersion int +`json:"snapshot_version"`/);
+    assert.match(types, /SnapshotVersion +int +`json:"snapshot_version"`/);
   });
 
   it("keeps each operation's query alone", () => {

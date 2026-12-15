@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 (2026-12-15)
+
+* Built against API version 0.6.0
+* Ingest changed
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** input_per_1k and output_per_1k are renamed input_per_million and output_per_million, priced per million tokens, and each model gains tiers and three cache rates. The snapshot is a union of its versions: in TypeScript CalculationSnapshotV1 | CalculationSnapshotV2, narrowed by snapshot_version; in Python CalculationSnapshotV1 | CalculationSnapshotV2 | UnknownCalculationSnapshot; in Go a struct with SnapshotVersion, V1, V2 and Raw. A later snapshot_version is returned rather than refused: Python as UnknownCalculationSnapshot, Go with the snapshot's JSON in Raw. In Go a ModelRate no longer converts to a ModelRateInput; use PriceTable.Input() or ModelRate.Input() to send a table back, and in Python to_input(). Python's PublicReport snapshot version is an int, where it was Literal[1]. This release needs a server at API 0.6.0.
+
+### Features
+
+* **sdk:** price tokens per million, with cache rates and tiers
+
 ## 0.5.0 (2026-11-15)
 
 * Built against API version 0.5.0

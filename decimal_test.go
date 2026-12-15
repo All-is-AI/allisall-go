@@ -192,21 +192,22 @@ func TestDecimalUnmarshalJSONNull(t *testing.T) {
 // the body that sets the table: each rate keeps the digits it arrived with.
 func TestAPriceTableIsSentBackWithItsDigits(t *testing.T) {
 	var table PriceTable
-	in := `{"currency":"USD","models":[{"model":"a","input_per_1k":1e-7,"output_per_1k":0.30},` +
-		`{"model":"b","input_per_1k":0.1234567890123456789,"output_per_1k":12}]}`
+	in := `{"currency":"USD","models":[{"model":"a","input_per_million":1e-7,"output_per_million":0.30,` +
+		`"cache_read_per_million":0.0300,"cache_write_per_million":null,"cache_write_long_per_million":null,` +
+		`"tiers":[{"prompt_tokens_over":1,"input_per_million":1E1,"output_per_million":0.1234567890123456789,` +
+		`"cache_read_per_million":0.06,"cache_write_per_million":null,"cache_write_long_per_million":null}]},` +
+		`{"model":"b","input_per_million":0.1234567890123456789,"output_per_million":12,` +
+		`"cache_read_per_million":null,"cache_write_per_million":null,"cache_write_long_per_million":null,"tiers":[]}]}`
 	if err := json.Unmarshal([]byte(in), &table); err != nil {
 		t.Fatal(err)
 	}
-	set := PriceTableSet{Currency: &table.Currency}
-	for _, m := range table.Models {
-		set.Models = append(set.Models, ModelRateInput(m))
-	}
-	b, err := json.Marshal(set)
+	b, err := json.Marshal(table.Input())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"currency":"USD","models":[{"input_per_1k":0.0000001,"model":"a","output_per_1k":0.30},` +
-		`{"input_per_1k":0.1234567890123456789,"model":"b","output_per_1k":12}]}`
+	want := `{"currency":"USD","models":[{"cache_read_per_million":0.0300,"input_per_million":0.0000001,"model":"a","output_per_million":0.30,` +
+		`"tiers":[{"cache_read_per_million":0.06,"input_per_million":10,"output_per_million":0.1234567890123456789,"prompt_tokens_over":1}]},` +
+		`{"input_per_million":0.1234567890123456789,"model":"b","output_per_million":12,"tiers":[]}]}`
 	if string(b) != want {
 		t.Errorf("body = %s\nwant   %s", b, want)
 	}

@@ -72,6 +72,39 @@ func (e ClientStatus) Valid() bool {
 	}
 }
 
+// Defines values for CostBasis.
+const (
+	CostBasisCacheRateMissing CostBasis = "cache_rate_missing"
+	CostBasisModelNotPriced   CostBasis = "model_not_priced"
+	CostBasisNoModel          CostBasis = "no_model"
+	CostBasisNoTokens         CostBasis = "no_tokens"
+	CostBasisOutsideModel     CostBasis = "outside_model"
+	CostBasisPriceTable       CostBasis = "price_table"
+	CostBasisSent             CostBasis = "sent"
+)
+
+// Valid indicates whether the value is a known member of the CostBasis enum.
+func (e CostBasis) Valid() bool {
+	switch e {
+	case CostBasisCacheRateMissing:
+		return true
+	case CostBasisModelNotPriced:
+		return true
+	case CostBasisNoModel:
+		return true
+	case CostBasisNoTokens:
+		return true
+	case CostBasisOutsideModel:
+		return true
+	case CostBasisPriceTable:
+		return true
+	case CostBasisSent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CostTargetKind.
 const (
 	CostTargetKindAgent  CostTargetKind = "agent"
@@ -95,6 +128,7 @@ const (
 	DisclosureKindEmpty          DisclosureKind = "empty"
 	DisclosureKindKeyUnset       DisclosureKind = "key_unset"
 	DisclosureKindNoValueModel   DisclosureKind = "no_value_model"
+	DisclosureKindOutsideModel   DisclosureKind = "outside_model"
 	DisclosureKindPartial        DisclosureKind = "partial"
 	DisclosureKindPrecedes       DisclosureKind = "precedes"
 	DisclosureKindTokenValued    DisclosureKind = "token_valued"
@@ -115,6 +149,8 @@ func (e DisclosureKind) Valid() bool {
 	case DisclosureKindKeyUnset:
 		return true
 	case DisclosureKindNoValueModel:
+		return true
+	case DisclosureKindOutsideModel:
 		return true
 	case DisclosureKindPartial:
 		return true
@@ -369,6 +405,24 @@ func (e UndefinedReason) Valid() bool {
 	case UndefinedReasonNoValueModel:
 		return true
 	case UndefinedReasonZeroCost:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UnpriceableReason.
+const (
+	UnpriceableReasonCacheRateMissing UnpriceableReason = "cache_rate_missing"
+	UnpriceableReasonModelNotPriced   UnpriceableReason = "model_not_priced"
+)
+
+// Valid indicates whether the value is a known member of the UnpriceableReason enum.
+func (e UnpriceableReason) Valid() bool {
+	switch e {
+	case UnpriceableReasonCacheRateMissing:
+		return true
+	case UnpriceableReasonModelNotPriced:
 		return true
 	default:
 		return false
@@ -765,6 +819,9 @@ type AttributedEvent struct {
 	// Cost In the response's `currency`.
 	Cost *Decimal `json:"cost"`
 
+	// CostBasis How the event's cost was, or would be, reached under the price table at the time of the read, whether or not the event is attributed. An event of a published calculation can therefore show a basis other than the one its snapshot froze. `null` for an event outside the `model` category that carries neither a cost nor token counts.
+	CostBasis *CostBasis `json:"cost_basis"`
+
 	// CreatedAt When the API stored the event. An imported or late event arrives after its `timestamp`, sometimes long after.
 	CreatedAt time.Time `json:"created_at"`
 	EventType string    `json:"event_type"`
@@ -782,7 +839,16 @@ type AttributedEvent struct {
 	Source    EventSource `json:"source"`
 	Timestamp time.Time   `json:"timestamp"`
 	TokensIn  *int        `json:"tokens_in"`
-	TokensOut *int        `json:"tokens_out"`
+
+	// TokensInCacheRead Input tokens read from a prompt cache, part of `tokens_in`; `null` when not sent.
+	TokensInCacheRead *int `json:"tokens_in_cache_read"`
+
+	// TokensInCacheWrite Input tokens written to the vendor's shorter-lived cache, part of `tokens_in`; `null` when not sent.
+	TokensInCacheWrite *int `json:"tokens_in_cache_write"`
+
+	// TokensInCacheWriteLong Input tokens written to the vendor's longer-lived cache, part of `tokens_in`; `null` when not sent.
+	TokensInCacheWriteLong *int `json:"tokens_in_cache_write_long"`
+	TokensOut              *int `json:"tokens_out"`
 }
 
 // Calculation A calculation: a client's ROI for one ended period, frozen for validation and publication.
@@ -803,7 +869,7 @@ type Calculation struct {
 	// Ratios The two return ratios. Both are `null` together, exactly when `undefined_reason` is set.
 	Ratios Ratios `json:"ratios"`
 
-	// Snapshot The ROI result frozen when the calculation was created, never rewritten. It is served with the field names it was stored with. A change to its shape increments `snapshot_version`, and this spec describes every version still stored. Version 1 is the `RoiResult` shape. Every list is stored whole. When served, each list the live ROI read limits is put in the same order and limited the same way, and its count of omitted entries is added beside it, so a snapshot and a live read of the same data match. The frozen totals cover every entry.
+	// Snapshot The ROI result frozen when the calculation was created, never rewritten. It is served with the field names it was stored with. A change to its shape increments `snapshot_version`, and this spec describes every version still stored: read `snapshot_version` first. Version 2 is the `RoiResult` shape, which every calculation created now stores. Version 1 is `RoiResultV1`, stored before the cost breakdown gained token lines per price tier and the coverage partition: its token rates are per 1,000 tokens, and its coverage counts `uncosted_model_events`. Every list is stored whole. When served, each list the live ROI read limits is put in the same order and limited the same way, and its count of omitted entries is added beside it, so a snapshot and a live read of the same data match. The frozen totals cover every entry. A later `snapshot_version` may be served without a new API version, as a new enum value may: a client must not fail on a version it does not know, and can rely only on `snapshot_version` in such a snapshot.
 	Snapshot CalculationSnapshot `json:"snapshot"`
 
 	// State A calculation's position in its lifecycle: `draft` → `validated` → `published`; `validated` → `draft` on reopen. Publication is terminal.
@@ -832,8 +898,28 @@ type CalculationList struct {
 	NextCursor *string `json:"next_cursor"`
 }
 
-// CalculationSnapshot The ROI result frozen when the calculation was created, never rewritten. It is served with the field names it was stored with. A change to its shape increments `snapshot_version`, and this spec describes every version still stored. Version 1 is the `RoiResult` shape. Every list is stored whole. When served, each list the live ROI read limits is put in the same order and limited the same way, and its count of omitted entries is added beside it, so a snapshot and a live read of the same data match. The frozen totals cover every entry.
-type CalculationSnapshot struct {
+// CalculationSnapshotV1 A calculation snapshot stored before `snapshot_version` 2.
+type CalculationSnapshotV1 struct {
+	ClientID string `json:"client_id"`
+
+	// Cost A cost computation, as a calculation stored before `snapshot_version` 2 holds it.
+	Cost       CostResultV1 `json:"cost"`
+	Currency   string       `json:"currency"`
+	MinorUnits int          `json:"minor_units"`
+
+	// Period A half-open range of instants, `[from, to)`. An unbounded side is `null`.
+	Period Period `json:"period"`
+
+	// Ratios The two return ratios. Both are `null` together, exactly when `undefined_reason` is set.
+	Ratios          Ratios `json:"ratios"`
+	SnapshotVersion int    `json:"snapshot_version"`
+
+	// Value A value computation.
+	Value ValueResult `json:"value"`
+}
+
+// CalculationSnapshotV2 A calculation snapshot in the current `RoiResult` shape.
+type CalculationSnapshotV2 struct {
 	ClientID string `json:"client_id"`
 
 	// Cost A cost computation.
@@ -922,7 +1008,7 @@ type ClientCost struct {
 	AgentLinesOmitted int    `json:"agent_lines_omitted"`
 	ClientID          string `json:"client_id"`
 
-	// Coverage Every way cost could be missing from the total.
+	// Coverage Every way cost could be missing from the total. The attributed model events are partitioned: each is in exactly one of `billed_events`, `untokened_events`, `no_model_events`, `unpriceable_events` and `token_valued_events`. Billed is tested first, then no token counts (`untokened_events`), then no model (`no_model_events`), then the price table (`unpriceable_events`, else `token_valued_events`). The five sum to `model_events`.
 	Coverage CostCoverage `json:"coverage"`
 	Currency string       `json:"currency"`
 
@@ -942,7 +1028,7 @@ type ClientCost struct {
 	// Period A half-open range of instants, `[from, to)`. An unbounded side is `null`.
 	Period Period `json:"period"`
 
-	// TokenLines One line for each model the price table prices, so at most 200, as the price table holds at most 200 models. By `total`, largest first, then by model compared by Unicode code point.
+	// TokenLines One line for each model and band that valued an event: a model's base rates and each of its tiers are separate lines. At most 1,000, as the price table holds at most 200 models of at most five bands. By model compared case-insensitively, then by Unicode code point, then by `prompt_tokens_over`, the base rates first.
 	TokenLines []TokenCostLine `json:"token_lines"`
 
 	// TokenValued Uncosted model events valued at the price table.
@@ -1111,8 +1197,57 @@ type ClientValue struct {
 	ValueModel *ValueModelRef `json:"value_model"`
 }
 
-// CostCoverage Every way cost could be missing from the total.
+// CostBasis How an event's cost was, or would be, reached. `sent`: the event carries its own `cost`. `price_table`: a model event the price table values from its tokens. `model_not_priced`: a model event with token counts whose model the price table does not price. `cache_rate_missing`: a model event with a cache count whose rates leave that count's rate unset. `no_model`: a model event with token counts and no `model`. `no_tokens`: a model event with no `cost` and no token counts. `outside_model`: an event outside the `model` category that carries a `cost` or token counts, which never count toward cost.
+type CostBasis string
+
+// CostCoverage Every way cost could be missing from the total. The attributed model events are partitioned: each is in exactly one of `billed_events`, `untokened_events`, `no_model_events`, `unpriceable_events` and `token_valued_events`. Billed is tested first, then no token counts (`untokened_events`), then no model (`no_model_events`), then the price table (`unpriceable_events`, else `token_valued_events`). The five sum to `model_events`.
 type CostCoverage struct {
+	// BilledEvents Model events that carry their own `cost`, which always wins over the price table.
+	BilledEvents int `json:"billed_events"`
+
+	// ModelEvents The model events attributed to the client in the period.
+	ModelEvents int `json:"model_events"`
+
+	// NoModelEvents Model events with no `cost`, with token counts, and with no `model`. They add nothing to the cost.
+	NoModelEvents int `json:"no_model_events"`
+
+	// OutsideModelEvents Events of another category attributed to the client that carry a `cost` or token counts. Only `model` events count toward cost, so these add nothing to it. Not part of `model_events`.
+	OutsideModelEvents int `json:"outside_model_events"`
+
+	// PartiallyCoveredLineItems Line items covering only part of the period, by `total`, largest first, then by `id`. At most 100: `partially_covered_line_items_omitted` counts the rest.
+	PartiallyCoveredLineItems []ManualCostLine `json:"partially_covered_line_items"`
+
+	// PartiallyCoveredLineItemsOmitted How many partly covering line items `partially_covered_line_items` leaves out, `0` when it lists every one.
+	PartiallyCoveredLineItemsOmitted int `json:"partially_covered_line_items_omitted"`
+
+	// PeriodTruncated Whether proration stopped before the end of the period because the period has not ended.
+	PeriodTruncated bool   `json:"period_truncated"`
+	ProratedThrough string `json:"prorated_through"`
+
+	// TokenValuedEvents Model events with no `cost` valued from their token counts at the price table. Their cost is an estimate.
+	TokenValuedEvents int `json:"token_valued_events"`
+
+	// UnattributedLineItems By label compared by Unicode code point, then by `id`. At most 100: `unattributed_line_items_omitted` counts the rest.
+	UnattributedLineItems []UnattributedLineItem `json:"unattributed_line_items"`
+
+	// UnattributedLineItemsOmitted How many unattributed line items `unattributed_line_items` leaves out, `0` when it lists every one.
+	UnattributedLineItemsOmitted int `json:"unattributed_line_items_omitted"`
+
+	// UnpriceableEvents Model events with no `cost` and with token counts that the price table could not value: it holds no entry for their model, or the entry lacks a cache rate their counts need. They add nothing to the cost. Counts every one, listed in `unpriceable_models` or not.
+	UnpriceableEvents int `json:"unpriceable_events"`
+
+	// UnpriceableModels The unpriceable events by model, one entry per model with the reason its events could not be valued. By event count, largest first, then by model compared by Unicode code point, then by reason. At most 100: `unpriceable_models_omitted` counts the rest.
+	UnpriceableModels []UnpriceableModel `json:"unpriceable_models"`
+
+	// UnpriceableModelsOmitted How many entries `unpriceable_models` leaves out, `0` when it lists every one.
+	UnpriceableModelsOmitted int `json:"unpriceable_models_omitted"`
+
+	// UntokenedEvents Model events with no `cost` and no token counts: `tokens_in` and `tokens_out` both `null`. They add nothing to the cost.
+	UntokenedEvents int `json:"untokened_events"`
+}
+
+// CostCoverageV1 Every way cost could be missing from the total, as a calculation stored before `snapshot_version` 2 records it.
+type CostCoverageV1 struct {
 	// PartiallyCoveredLineItems Line items covering only part of the period, by `total`, largest first, then by `id`. At most 100: `partially_covered_line_items_omitted` counts the rest.
 	PartiallyCoveredLineItems []ManualCostLine `json:"partially_covered_line_items"`
 
@@ -1222,7 +1357,7 @@ type CostResult struct {
 	// AgentLinesOmitted How many agents `agent_lines` leaves out, `0` when it lists every one.
 	AgentLinesOmitted int `json:"agent_lines_omitted"`
 
-	// Coverage Every way cost could be missing from the total.
+	// Coverage Every way cost could be missing from the total. The attributed model events are partitioned: each is in exactly one of `billed_events`, `untokened_events`, `no_model_events`, `unpriceable_events` and `token_valued_events`. Billed is tested first, then no token counts (`untokened_events`), then no model (`no_model_events`), then the price table (`unpriceable_events`, else `token_valued_events`). The five sum to `model_events`.
 	Coverage CostCoverage `json:"coverage"`
 
 	// Manual Cost line items, prorated. The sum covers every line item, listed or not.
@@ -1237,8 +1372,39 @@ type CostResult struct {
 	// PassThrough The sum of event `cost`.
 	PassThrough Decimal `json:"pass_through"`
 
-	// TokenLines One line for each model the price table prices, so at most 200, as the price table holds at most 200 models. By `total`, largest first, then by model compared by Unicode code point.
+	// TokenLines One line for each model and band that valued an event: a model's base rates and each of its tiers are separate lines. At most 1,000, as the price table holds at most 200 models of at most five bands. By model compared case-insensitively, then by Unicode code point, then by `prompt_tokens_over`, the base rates first.
 	TokenLines []TokenCostLine `json:"token_lines"`
+
+	// TokenValued Uncosted model events valued at the price table.
+	TokenValued Decimal `json:"token_valued"`
+	Total       Decimal `json:"total"`
+}
+
+// CostResultV1 A cost computation, as a calculation stored before `snapshot_version` 2 holds it.
+type CostResultV1 struct {
+	// AgentLines Cost per agent, by `total`, largest first, then by `agent_id`. At most 100: `agent_lines_omitted` counts the rest.
+	AgentLines []AgentCostLine `json:"agent_lines"`
+
+	// AgentLinesOmitted How many agents `agent_lines` leaves out, `0` when it lists every one.
+	AgentLinesOmitted int `json:"agent_lines_omitted"`
+
+	// Coverage Every way cost could be missing from the total, as a calculation stored before `snapshot_version` 2 records it.
+	Coverage CostCoverageV1 `json:"coverage"`
+
+	// Manual Cost line items, prorated. The sum covers every line item, listed or not.
+	Manual Decimal `json:"manual"`
+
+	// ManualLines The cost line items reaching the client in the period, by `total`, largest first, then by `id`. At most 100: `manual_lines_omitted` counts the rest.
+	ManualLines []ManualCostLine `json:"manual_lines"`
+
+	// ManualLinesOmitted How many line items `manual_lines` leaves out, `0` when it lists every one.
+	ManualLinesOmitted int `json:"manual_lines_omitted"`
+
+	// PassThrough The sum of event `cost`.
+	PassThrough Decimal `json:"pass_through"`
+
+	// TokenLines One line for each model the price table prices, so at most 200, as the price table holds at most 200 models. By `total`, largest first, then by model compared by Unicode code point.
+	TokenLines []TokenCostLineV1 `json:"token_lines"`
 
 	// TokenValued Uncosted model events valued at the price table.
 	TokenValued Decimal `json:"token_valued"`
@@ -1286,7 +1452,10 @@ type Dashboard struct {
 		PassThrough Decimal `json:"pass_through"`
 		TokenValued Decimal `json:"token_valued"`
 	} `json:"cost_components"`
-	CostTotal Decimal `json:"cost_total"`
+
+	// CostCoverage What the counted clients' calculations for the month record about cost they could not see or estimated: the same calculations the totals sum.
+	CostCoverage DashboardCostCoverage `json:"cost_coverage"`
+	CostTotal    Decimal               `json:"cost_total"`
 
 	// Counted Clients counted in the totals.
 	Counted              int     `json:"counted"`
@@ -1352,6 +1521,33 @@ type Dashboard struct {
 	ValueTotal Decimal `json:"value_total"`
 }
 
+// DashboardCostCoverage What the counted clients' calculations for the month record about cost they could not see or estimated: the same calculations the totals sum.
+type DashboardCostCoverage struct {
+	// OutsideModelEvents Events outside the `model` category that carried a cost or token counts, which never count toward cost. Only calculations counted in `recorded` record them.
+	OutsideModelEvents int `json:"outside_model_events"`
+
+	// Recorded How many of the `counted` clients' calculations record `uncosted_events` and `outside_model_events`. A calculation whose snapshot is at `snapshot_version` 1 records neither. Each of its model events with no cost is in exactly one of two places, token counts or not: in `token_valued_events` when the price table held its model, where an event with no token counts adds 0 to the cost, and otherwise in `unpriceable_models` and `unpriceable_events`, where an event with no model is listed under the model `""`.
+	Recorded int `json:"recorded"`
+
+	// TokenValuedEvents Model events valued from their token counts at the price table, so estimated, summed over the counted clients' calculations.
+	TokenValuedEvents int `json:"token_valued_events"`
+
+	// UncostedEvents Model events with no cost and either no token counts or no model, which add nothing to the cost. Only calculations counted in `recorded` record them.
+	UncostedEvents int `json:"uncosted_events"`
+
+	// UnpriceableEvents The events of every unpriceable model, listed or not.
+	UnpriceableEvents int `json:"unpriceable_events"`
+
+	// UnpriceableModels Models whose events the price table could not value, grouped across the calculations by model compared case-insensitively after trimming, whatever the reason, with their events summed. By `events`, largest first, then by model compared by Unicode code point. At most 100: `unpriceable_models_omitted` counts the rest.
+	UnpriceableModels []struct {
+		Events int    `json:"events"`
+		Model  string `json:"model"`
+	} `json:"unpriceable_models"`
+
+	// UnpriceableModelsOmitted How many models `unpriceable_models` leaves out, `0` when it lists every one.
+	UnpriceableModelsOmitted int `json:"unpriceable_models_omitted"`
+}
+
 // Disclosure One coverage finding as it appears on a report.
 type Disclosure struct {
 	// Facts The facts a caller needs to write the sentence for this finding. Its members depend on `kind`, as `DisclosureKind` lists.
@@ -1360,7 +1556,7 @@ type Disclosure struct {
 	// Included Whether the finding goes out on the shared report.
 	Included bool `json:"included"`
 
-	// Kind A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`.
+	// Kind A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `outside_model` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`. `uncosted` counts the model events with no cost and either no token counts or no model; a report composed from a calculation whose snapshot is at `snapshot_version` 1 never lists it. `outside_model` counts the events of another category that carry a cost or token counts, which never count toward cost; it starts excluded, and a version 1 snapshot never lists it.
 	Kind DisclosureKind `json:"kind"`
 
 	// Text The owner's own wording. `null` means use the default sentence, which `""` would not.
@@ -1371,14 +1567,14 @@ type Disclosure struct {
 type DisclosureEdit struct {
 	Included bool `json:"included"`
 
-	// Kind A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`.
+	// Kind A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `outside_model` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`. `uncosted` counts the model events with no cost and either no token counts or no model; a report composed from a calculation whose snapshot is at `snapshot_version` 1 never lists it. `outside_model` counts the events of another category that carry a cost or token counts, which never count toward cost; it starts excluded, and a version 1 snapshot never lists it.
 	Kind DisclosureKind `json:"kind"`
 
 	// Text At most 500 characters. `null` restores the default sentence.
 	Text *string `json:"text,omitempty"`
 }
 
-// DisclosureKind A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`.
+// DisclosureKind A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `outside_model` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`. `uncosted` counts the model events with no cost and either no token counts or no model; a report composed from a calculation whose snapshot is at `snapshot_version` 1 never lists it. `outside_model` counts the events of another category that carry a cost or token counts, which never count toward cost; it starts excluded, and a version 1 snapshot never lists it.
 type DisclosureKind string
 
 // EventArrivalList The workspace's events in the order the API stored them, newest first, then by id descending.
@@ -1547,7 +1743,7 @@ type ImportList struct {
 	Total *int `json:"total"`
 }
 
-// ImportMapping How a CSV file maps onto canonical events. Each row's mapped values are held to the rules of `EventInput`. A `cost` with more than 6 decimal places is refused with `too_precise`, as on ingest. A `quantity` or `cost` cell must be a decimal number, `^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$` after trimming, and a `tokens_in` or `tokens_out` cell an integer, `^[+-]?[0-9]+$`; anything else, hexadecimal, underscores, `Inf` and `NaN` included, is refused with `invalid_format`. An empty cell is not provided. An empty `currency` cell declares no currency. An `event_id`, `agent_key`, `client_key`, `event_type`, `outcome_type` or `model` value holds at most 200 characters, as on ingest. A cell is counted after trimming, and a constant as given. A longer value refuses its row with `too_long` at its column, or with a `null` column for a constant. A cell bound to `event_id`, `agent_key`, `client_key`, `category`, `event_type`, `outcome_type` or `model` that is not valid UTF-8 refuses its row with `invalid_format` at its column, as one holding U+0000 does.
+// ImportMapping How a CSV file maps onto canonical events. Each row's mapped values are held to the rules of `EventInput`. A `cost` with more than 6 decimal places is refused with `too_precise`, as on ingest. A `quantity` or `cost` cell must be a decimal number, `^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$` after trimming, and a token count cell, `tokens_in`, `tokens_out` or a cache count, an integer, `^[+-]?[0-9]+$`; anything else, hexadecimal, underscores, `Inf` and `NaN` included, is refused with `invalid_format`. An empty cell is not provided. An empty `currency` cell declares no currency. An `event_id`, `agent_key`, `client_key`, `event_type`, `outcome_type` or `model` value holds at most 200 characters, as on ingest. A cell is counted after trimming, and a constant as given. A longer value refuses its row with `too_long` at its column, or with a `null` column for a constant. A cell bound to `event_id`, `agent_key`, `client_key`, `category`, `event_type`, `outcome_type` or `model` that is not valid UTF-8 refuses its row with `invalid_format` at its column, as one holding U+0000 does.
 type ImportMapping struct {
 	// Columns Canonical field name to the file's column name. `timestamp`, `agent_key`, `event_type` and `category` must each be bound here or in `constants`. A column name is at most 256 bytes of UTF-8; a longer one is refused with `too_long` at its member. `maxLength` counts characters, so the server's byte limit is the tighter.
 	Columns *map[string]string `json:"columns,omitempty"`
@@ -1566,7 +1762,7 @@ type ImportMapping struct {
 
 // ImportPreview What committing the file would do. Nothing is written.
 type ImportPreview struct {
-	// Errors One entry per problem, ascending by `row`. A row's entries follow the order its checks run: first whether the record can be read as CSV, then each field's cell and rules in field order, then the attribution guard. A row that fails one check is not checked by the later ones. At most 1,000 in all: the first 1,000 in that order, which may end partway through a row. A CSV row has at most 13 entries, one for each field a mapping can bind.
+	// Errors One entry per problem, ascending by `row`. A row's entries follow the order its checks run: first whether the record can be read as CSV, then each field's cell and rules in field order, then the attribution guard. A row that fails one check is not checked by the later ones. At most 1,000 in all: the first 1,000 in that order, which may end partway through a row. A CSV row has at most 16 entries, one for each field a mapping can bind.
 	Errors []ImportRowError `json:"errors"`
 
 	// ErrorsTruncated Whether `errors` omits any problem because of the 1,000 cap. The counts always cover the whole file.
@@ -1654,28 +1850,52 @@ type ManualCostLine struct {
 	Total Decimal `json:"total"`
 }
 
-// ModelRate One model's token prices.
+// ModelRate One model's token prices per million tokens. An event of this model is priced at the base rates here, or at the rates of the tier its `tokens_in` falls in.
 type ModelRate struct {
-	// InputPer1K The price of 1,000 input tokens, with at most 9 decimal places.
-	InputPer1K Decimal `json:"input_per_1k"`
+	// CacheReadPerMillion The price of a million input tokens read from a prompt cache, or `null` when unset.
+	CacheReadPerMillion *Decimal `json:"cache_read_per_million"`
+
+	// CacheWriteLongPerMillion The price of a million input tokens written to the vendor's longer-lived cache, or `null` when unset.
+	CacheWriteLongPerMillion *Decimal `json:"cache_write_long_per_million"`
+
+	// CacheWritePerMillion The price of a million input tokens written to the vendor's shorter-lived cache, or `null` when unset.
+	CacheWritePerMillion *Decimal `json:"cache_write_per_million"`
+
+	// InputPerMillion The price of a million uncached input tokens: `tokens_in` less its three cache counts.
+	InputPerMillion Decimal `json:"input_per_million"`
 
 	// Model The model name events carry in `model`. Matched case-insensitively, after trimming.
 	Model string `json:"model"`
 
-	// OutputPer1K The price of 1,000 output tokens, with at most 9 decimal places.
-	OutputPer1K Decimal `json:"output_per_1k"`
+	// OutputPerMillion The price of a million output tokens.
+	OutputPerMillion Decimal `json:"output_per_million"`
+
+	// Tiers Prompt-length tiers, ascending by `prompt_tokens_over`. `[]` when the model is priced the same at every prompt length.
+	Tiers []PriceTier `json:"tiers"`
 }
 
-// ModelRateInput defines model for ModelRateInput.
+// ModelRateInput One model's prices per million tokens. A tier states every rate the base rates state, and no cache rate the base rates leave unset.
 type ModelRateInput struct {
-	// InputPer1K The price of 1,000 input tokens. At least 0 and below 100,000,000, with at most 9 decimal places; more is refused with `too_precise`, never rounded. A rate is not money: $0.000001 per million tokens is 0.000000001 per 1,000. Money computed from a rate keeps 6 decimal places, as an event's `cost` does.
-	InputPer1K Decimal `json:"input_per_1k"`
+	// CacheReadPerMillion The price of a million input tokens read from a prompt cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. Optional: absent or `null` leaves it unset, and an event that needs it is not valued.
+	CacheReadPerMillion *Decimal `json:"cache_read_per_million,omitempty"`
+
+	// CacheWriteLongPerMillion The price of a million input tokens written to the vendor's longer-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. Optional: absent or `null` leaves it unset, and an event that needs it is not valued.
+	CacheWriteLongPerMillion *Decimal `json:"cache_write_long_per_million,omitempty"`
+
+	// CacheWritePerMillion The price of a million input tokens written to the vendor's shorter-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. Optional: absent or `null` leaves it unset, and an event that needs it is not valued.
+	CacheWritePerMillion *Decimal `json:"cache_write_per_million,omitempty"`
+
+	// InputPerMillion The price of a million uncached input tokens: `tokens_in` less its three cache counts. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded.
+	InputPerMillion Decimal `json:"input_per_million"`
 
 	// Model 1 to 200 characters. A name blank after trimming is refused with `required`, and one holding U+0000 with `invalid_format`. Unique within the table after trimming and lower-casing: a name equal to an earlier entry's is refused with `duplicate` at the later entry. Stored as sent.
 	Model string `json:"model"`
 
-	// OutputPer1K The price of 1,000 output tokens. At least 0 and below 100,000,000, with at most 9 decimal places; more is refused with `too_precise`, never rounded. A rate is not money: $0.000001 per million tokens is 0.000000001 per 1,000. Money computed from a rate keeps 6 decimal places, as an event's `cost` does.
-	OutputPer1K Decimal `json:"output_per_1k"`
+	// OutputPerMillion The price of a million output tokens. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded.
+	OutputPerMillion Decimal `json:"output_per_million"`
+
+	// Tiers Optional prompt-length tiers, at most 4; absent or `null` means none. A longer list is refused at its fifth entry with one `too_many` at the list. `prompt_tokens_over` must ascend: a threshold equal to the tier before it is refused with `duplicate`, and one below it with `out_of_range`.
+	Tiers *[]PriceTierInput `json:"tiers,omitempty"`
 }
 
 // Onboarding The guided setup's progress.
@@ -1771,24 +1991,27 @@ type PreviewEvent struct {
 	AgentKey string `json:"agent_key"`
 
 	// Category An event category.
-	Category    EventCategory           `json:"category"`
-	ClientKey   *string                 `json:"client_key"`
-	Cost        *Decimal                `json:"cost"`
-	Currency    *string                 `json:"currency"`
-	EventID     *string                 `json:"event_id"`
-	EventType   string                  `json:"event_type"`
-	Metadata    *map[string]interface{} `json:"metadata"`
-	Model       *string                 `json:"model"`
-	OutcomeType *string                 `json:"outcome_type"`
-	Quantity    float64                 `json:"quantity"`
-	Timestamp   time.Time               `json:"timestamp"`
-	TokensIn    *int                    `json:"tokens_in"`
-	TokensOut   *int                    `json:"tokens_out"`
+	Category               EventCategory           `json:"category"`
+	ClientKey              *string                 `json:"client_key"`
+	Cost                   *Decimal                `json:"cost"`
+	Currency               *string                 `json:"currency"`
+	EventID                *string                 `json:"event_id"`
+	EventType              string                  `json:"event_type"`
+	Metadata               *map[string]interface{} `json:"metadata"`
+	Model                  *string                 `json:"model"`
+	OutcomeType            *string                 `json:"outcome_type"`
+	Quantity               float64                 `json:"quantity"`
+	Timestamp              time.Time               `json:"timestamp"`
+	TokensIn               *int                    `json:"tokens_in"`
+	TokensInCacheRead      *int                    `json:"tokens_in_cache_read"`
+	TokensInCacheWrite     *int                    `json:"tokens_in_cache_write"`
+	TokensInCacheWriteLong *int                    `json:"tokens_in_cache_write_long"`
+	TokensOut              *int                    `json:"tokens_out"`
 }
 
-// PreviewRow One of the first 20 data rows. A valid row has its `event` and `errors` `[]`; a rejected row has `event` `null` and 1 to 13 `errors`.
+// PreviewRow One of the first 20 data rows. A valid row has its `event` and `errors` `[]`; a rejected row has `event` `null` and 1 to 16 `errors`.
 type PreviewRow struct {
-	// Errors The row's problems, in the order the row's entries take in the response's `errors`. `[]` for a valid row. At most 13: one for each field a mapping can bind.
+	// Errors The row's problems, in the order the row's entries take in the response's `errors`. `[]` for a valid row. At most 16: one for each field a mapping can bind.
 	Errors []ImportRowError `json:"errors"`
 	Event  *PreviewEvent    `json:"event"`
 
@@ -1796,7 +2019,7 @@ type PreviewRow struct {
 	Row int `json:"row"`
 }
 
-// PriceTable The workspace's token prices for valuing model events that carry tokens and no cost.
+// PriceTable The workspace's token prices for valuing model events that carry tokens and no cost. Every rate is per million tokens. A rate is not money: cost computed from a rate is money, rounded to the currency's minor units.
 type PriceTable struct {
 	Currency string `json:"currency"`
 
@@ -1811,6 +2034,48 @@ type PriceTableSet struct {
 
 	// Models The complete table, at most 200. `[]` empties it. A longer array is refused at its 201st entry with one `too_many` at `/models`, before any entry is validated.
 	Models []ModelRateInput `json:"models"`
+}
+
+// PriceTier A prompt-length tier's prices per million tokens, replacing every base rate.
+type PriceTier struct {
+	// CacheReadPerMillion The price of a million input tokens read from a prompt cache, or `null` when unset.
+	CacheReadPerMillion *Decimal `json:"cache_read_per_million"`
+
+	// CacheWriteLongPerMillion The price of a million input tokens written to the vendor's longer-lived cache, or `null` when unset.
+	CacheWriteLongPerMillion *Decimal `json:"cache_write_long_per_million"`
+
+	// CacheWritePerMillion The price of a million input tokens written to the vendor's shorter-lived cache, or `null` when unset.
+	CacheWritePerMillion *Decimal `json:"cache_write_per_million"`
+
+	// InputPerMillion The price of a million uncached input tokens: `tokens_in` less its three cache counts.
+	InputPerMillion Decimal `json:"input_per_million"`
+
+	// OutputPerMillion The price of a million output tokens.
+	OutputPerMillion Decimal `json:"output_per_million"`
+
+	// PromptTokensOver The tier applies to an event whose `tokens_in` is greater than this. Of the tiers that apply, the one with the largest threshold prices the whole event, output included.
+	PromptTokensOver int `json:"prompt_tokens_over"`
+}
+
+// PriceTierInput A prompt-length tier, replacing every base rate for an event over its threshold.
+type PriceTierInput struct {
+	// CacheReadPerMillion The price of a million input tokens read from a prompt cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. The API checks it against the model's base rates. When they state this rate, the tier must too: absent or `null` is refused with `required`. When they do not, it must be absent or `null`: a number is refused with `invalid_value`.
+	CacheReadPerMillion *Decimal `json:"cache_read_per_million,omitempty"`
+
+	// CacheWriteLongPerMillion The price of a million input tokens written to the vendor's longer-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. The API checks it against the model's base rates. When they state this rate, the tier must too: absent or `null` is refused with `required`. When they do not, it must be absent or `null`: a number is refused with `invalid_value`.
+	CacheWriteLongPerMillion *Decimal `json:"cache_write_long_per_million,omitempty"`
+
+	// CacheWritePerMillion The price of a million input tokens written to the vendor's shorter-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. The API checks it against the model's base rates. When they state this rate, the tier must too: absent or `null` is refused with `required`. When they do not, it must be absent or `null`: a number is refused with `invalid_value`.
+	CacheWritePerMillion *Decimal `json:"cache_write_per_million,omitempty"`
+
+	// InputPerMillion The price of a million uncached input tokens: `tokens_in` less its three cache counts. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded.
+	InputPerMillion Decimal `json:"input_per_million"`
+
+	// OutputPerMillion The price of a million output tokens. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded.
+	OutputPerMillion Decimal `json:"output_per_million"`
+
+	// PromptTokensOver The tier applies to an event whose `tokens_in` is greater than this. At least 1; absent or `null` is refused with `required`.
+	PromptTokensOver int `json:"prompt_tokens_over"`
 }
 
 // PublicReport A shared report as its recipient reads it.
@@ -1828,7 +2093,7 @@ type PublicReport struct {
 	} `json:"compared_to"`
 	Currency string `json:"currency"`
 
-	// Disclosures The included findings only, in report order. At most 12: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces.
+	// Disclosures The included findings only, in report order. At most 13: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces.
 	Disclosures []Disclosure `json:"disclosures"`
 	MinorUnits  int          `json:"minor_units"`
 
@@ -1853,8 +2118,10 @@ type PublicReport struct {
 		Period Period `json:"period"`
 
 		// Ratios The two return ratios. Both are `null` together, exactly when `undefined_reason` is set.
-		Ratios          Ratios `json:"ratios"`
-		SnapshotVersion int    `json:"snapshot_version"`
+		Ratios Ratios `json:"ratios"`
+
+		// SnapshotVersion The version of the calculation snapshot this was narrowed from. The members here are the same in both versions. A later version may be served without a new API version: a client must not fail on a version it does not know.
+		SnapshotVersion int `json:"snapshot_version"`
 		Value           struct {
 			Lines      []ValueLine `json:"lines"`
 			Total      *Decimal    `json:"total"`
@@ -1948,7 +2215,7 @@ type Report struct {
 	ClientName string    `json:"client_name"`
 	CreatedAt  time.Time `json:"created_at"`
 
-	// Disclosures In the order the calculation's coverage produced them. At most 12: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces.
+	// Disclosures In the order the calculation's coverage produced them. At most 13: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces.
 	Disclosures   []Disclosure `json:"disclosures"`
 	FirstViewedAt *time.Time   `json:"first_viewed_at"`
 	ID            string       `json:"id"`
@@ -2051,7 +2318,7 @@ type ReportWithPreview struct {
 	ClientName string    `json:"client_name"`
 	CreatedAt  time.Time `json:"created_at"`
 
-	// Disclosures In the order the calculation's coverage produced them. At most 12: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces.
+	// Disclosures In the order the calculation's coverage produced them. At most 13: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces.
 	Disclosures   []Disclosure `json:"disclosures"`
 	FirstViewedAt *time.Time   `json:"first_viewed_at"`
 	ID            string       `json:"id"`
@@ -2100,8 +2367,66 @@ type RoiResult struct {
 	Value ValueResult `json:"value"`
 }
 
-// TokenCostLine Model events valued from their tokens at the price table.
+// RoiResultV1 A client's ROI over a period, as a calculation stored before `snapshot_version` 2 holds it.
+type RoiResultV1 struct {
+	ClientID string `json:"client_id"`
+
+	// Cost A cost computation, as a calculation stored before `snapshot_version` 2 holds it.
+	Cost       CostResultV1 `json:"cost"`
+	Currency   string       `json:"currency"`
+	MinorUnits int          `json:"minor_units"`
+
+	// Period A half-open range of instants, `[from, to)`. An unbounded side is `null`.
+	Period Period `json:"period"`
+
+	// Ratios The two return ratios. Both are `null` together, exactly when `undefined_reason` is set.
+	Ratios Ratios `json:"ratios"`
+
+	// Value A value computation.
+	Value ValueResult `json:"value"`
+}
+
+// TokenCostLine Model events of one model valued from their tokens at one band of the price table: its base rates, or one prompt-length tier. Each count is summed over the events, and each rate is the one applied, so the line's total can be checked by hand.
 type TokenCostLine struct {
+	// CacheReadPerMillion The price of a million cache reads applied, or `null` when unset.
+	CacheReadPerMillion *Decimal `json:"cache_read_per_million"`
+
+	// CacheWriteLongPerMillion The price of a million longer-lived cache writes applied, or `null` when unset.
+	CacheWriteLongPerMillion *Decimal `json:"cache_write_long_per_million"`
+
+	// CacheWritePerMillion The price of a million shorter-lived cache writes applied, or `null` when unset.
+	CacheWritePerMillion *Decimal `json:"cache_write_per_million"`
+	Events               int      `json:"events"`
+
+	// InputPerMillion The price of a million uncached input tokens applied.
+	InputPerMillion Decimal `json:"input_per_million"`
+	Model           string  `json:"model"`
+
+	// OutputPerMillion The price of a million output tokens applied.
+	OutputPerMillion Decimal `json:"output_per_million"`
+
+	// PromptTokensOver The threshold of the price tier that priced these events, or `null` for the base rates.
+	PromptTokensOver *int `json:"prompt_tokens_over"`
+
+	// TokensIn Every input token summed, the cache counts included.
+	TokensIn int `json:"tokens_in"`
+
+	// TokensInCacheRead The cache reads summed, each part of `tokens_in`.
+	TokensInCacheRead int `json:"tokens_in_cache_read"`
+
+	// TokensInCacheWrite The shorter-lived cache writes summed, each part of `tokens_in`.
+	TokensInCacheWrite int `json:"tokens_in_cache_write"`
+
+	// TokensInCacheWriteLong The longer-lived cache writes summed, each part of `tokens_in`.
+	TokensInCacheWriteLong int `json:"tokens_in_cache_write_long"`
+	TokensOut              int `json:"tokens_out"`
+
+	// Total `((tokens_in − the three cache counts) × input_per_million + each cache count × its rate + tokens_out × output_per_million) / 1,000,000`, rounded to the currency's minor units. A cache count of 0 adds nothing, whether its rate is set or not.
+	Total Decimal `json:"total"`
+}
+
+// TokenCostLineV1 Model events valued from their tokens at the price table, one line per model, as a calculation stored before `snapshot_version` 2 holds it. Its rates are per 1,000 tokens.
+type TokenCostLineV1 struct {
 	Events int `json:"events"`
 
 	// InRate The price of 1,000 input tokens used.
@@ -2125,6 +2450,18 @@ type UnattributedLineItem struct {
 
 // UndefinedReason Why the ratios are `null`. `no_value_model`: the client has no active value model. `zero_cost`: operating cost is zero or negative, so neither ratio has a denominator. `no_counted_clients` (dashboard only): no client is counted in the month's totals.
 type UndefinedReason string
+
+// UnpriceableModel A model whose events the price table could not value, for one reason.
+type UnpriceableModel struct {
+	Events int    `json:"events"`
+	Model  string `json:"model"`
+
+	// Reason Why the price table could not value an event. `model_not_priced`: no entry matches its model. `cache_rate_missing`: the event has a cache count above 0, and the rates that price it leave that count's rate unset.
+	Reason UnpriceableReason `json:"reason"`
+}
+
+// UnpriceableReason Why the price table could not value an event. `model_not_priced`: no entry matches its model. `cache_rate_missing`: the event has a cache count above 0, and the rates that price it leave that count's rate unset.
+type UnpriceableReason string
 
 // ValueCoverage Every way value could be missing from the total. When `value_model` is `null` there is no total: `unpriced_outcome_types` and `unmatched_client_keys` are empty, with their `_omitted` counts `0`; `unattributable_outcome_events` is `0`; `line_items_empty` and `period_precedes_model` are `false`; and `client_key_unset` is reported as usual. A calculation snapshot taken earlier may still carry unpriced outcome types, unmatched client keys and unattributable outcome events here, so read `value_model` first.
 type ValueCoverage struct {

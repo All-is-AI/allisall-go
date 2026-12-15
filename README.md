@@ -289,8 +289,10 @@ if err != nil {
 	return err
 }
 for _, rate := range table.Models {
-	fmt.Println(rate.Model, rate.InputPer1K.String(), table.Currency)
+	fmt.Println(rate.Model, rate.InputPerMillion.String(), table.Currency)
 }
+// Input gives the body that sets the table read, every rate with its digits.
+_, err = client.Cost.SetPriceTable(ctx, table.Input())
 ```
 
 ## Errors

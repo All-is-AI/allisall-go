@@ -81,8 +81,9 @@ const (
 	reportJSON         = `{"calculation_id":"calc-1","client_id":"client-1","client_name":"Acme Logistics","created_at":"2026-10-28T12:00:00Z","disclosures":[],"id":"report-1","letterhead_client_name":"Acme","letterhead_workspace_name":"Partner","note":"","period":{"from":"2026-09-01T00:00:00Z","to":"2026-10-01T00:00:00Z"},"share_token":null,"state":"draft"}`
 	// summaryJSON is a report as the list returns it, without disclosures.
 	summaryJSON = `{"calculation_id":"calc-1","client_id":"client-1","client_name":"Acme Logistics","created_at":"2026-10-28T12:00:00Z","id":"report-1","letterhead_client_name":"Acme","letterhead_workspace_name":"Partner","note":"","period":{"from":"2026-09-01T00:00:00Z","to":"2026-10-01T00:00:00Z"},"share_token":null,"state":"draft"}`
-	tableJSON   = `{"currency":"USD","models":[{"input_per_1k":` + exactMoney + `,"model":"gpt","output_per_1k":12}]}`
-	lastPage    = `"has_more":false,"next_cursor":null`
+	tableJSON   = `{"currency":"USD","models":[{"cache_read_per_million":null,"cache_write_long_per_million":null,"cache_write_per_million":` + exactMoney + `,"input_per_million":` + exactMoney + `,"model":"gpt","output_per_million":12,` +
+		`"tiers":[{"cache_read_per_million":null,"cache_write_long_per_million":null,"cache_write_per_million":` + exactMoney + `,"input_per_million":` + exactMoney + `,"output_per_million":12,"prompt_tokens_over":200000}]}]}`
+	lastPage = `"has_more":false,"next_cursor":null`
 )
 
 // listJSON is a last page holding item.
@@ -409,10 +410,10 @@ func methodRows() []methodRow {
 		{
 			id: "setPriceTable", method: "Cost.SetPriceTable",
 			run: func(ctx context.Context, c *Client) (any, error) {
-				return c.Cost.SetPriceTable(ctx, PriceTableSet{Models: []ModelRateInput{{Model: "gpt", InputPer1K: money, OutputPer1K: MustParseDecimal("12")}}})
+				return c.Cost.SetPriceTable(ctx, PriceTableSet{Models: []ModelRateInput{{Model: "gpt", InputPerMillion: money, OutputPerMillion: MustParseDecimal("12")}}})
 			},
 			verb: "PUT", url: "/v1/price-table",
-			body: `{"models":[{"input_per_1k":` + exactMoney + `,"model":"gpt","output_per_1k":12}]}`,
+			body: `{"models":[{"input_per_million":` + exactMoney + `,"model":"gpt","output_per_million":12}]}`,
 			resp: tableJSON,
 		},
 		{
@@ -1176,21 +1177,21 @@ func TestServiceFormatHidesTheClient(t *testing.T) {
 func TestAPriceTableIsSentBackThroughTheMethods(t *testing.T) {
 	h := newHarness(t, func(int, *http.Request, recorded) (*http.Response, error) {
 		return newResponse(200, "application/json",
-			`{"currency":"USD","models":[{"model":"a","input_per_1k":1e-7,"output_per_1k":`+exactMoney+`}]}`), nil
+			`{"currency":"USD","models":[{"model":"a","input_per_million":1e-7,"output_per_million":`+exactMoney+`,`+
+				`"cache_read_per_million":null,"cache_write_per_million":0.30,"cache_write_long_per_million":null,`+
+				`"tiers":[{"prompt_tokens_over":200000,"input_per_million":6E0,"output_per_million":22.50,`+
+				`"cache_read_per_million":null,"cache_write_per_million":7.50,"cache_write_long_per_million":null}]}]}`), nil
 	})
 	ctx := context.Background()
 	table, err := h.client.Cost.GetPriceTable(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := PriceTableSet{Currency: &table.Currency}
-	for _, m := range table.Models {
-		set.Models = append(set.Models, ModelRateInput(m))
-	}
-	if _, err := h.client.Cost.SetPriceTable(ctx, set); err != nil {
+	if _, err := h.client.Cost.SetPriceTable(ctx, table.Input()); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"currency":"USD","models":[{"input_per_1k":0.0000001,"model":"a","output_per_1k":` + exactMoney + `}]}`
+	want := `{"currency":"USD","models":[{"cache_write_per_million":0.30,"input_per_million":0.0000001,"model":"a","output_per_million":` + exactMoney + `,` +
+		`"tiers":[{"cache_write_per_million":7.50,"input_per_million":6,"output_per_million":22.50,"prompt_tokens_over":200000}]}]}`
 	if got := string(h.transport.get(1).body); got != want {
 		t.Errorf("body = %s\nwant   %s", got, want)
 	}

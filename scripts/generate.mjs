@@ -417,6 +417,38 @@ function rewriteTree(node, fn) {
   return current;
 }
 
+/** The one member an integer `enum` may type: a stored document's version. */
+export const INTEGER_ENUM_MEMBERS = ["snapshot_version"];
+
+/**
+ * Refuses an integer `enum` anywhere but a member named in
+ * INTEGER_ENUM_MEMBERS. The rewrite makes such an enum a plain `int`, which
+ * suits a version, where a later value must decode; for any other member a
+ * plain `int` may not be the right Go type, so a new one needs a decision.
+ */
+function refuseIntegerEnums(node, key, where) {
+  if (Array.isArray(node)) {
+    node.forEach((item, i) => {
+      refuseIntegerEnums(item, key, `${where}/${i}`);
+    });
+    return;
+  }
+  if (!isObject(node)) return;
+  if (
+    node.type === "integer" &&
+    Array.isArray(node.enum) &&
+    !INTEGER_ENUM_MEMBERS.includes(key)
+  ) {
+    throw new Error(
+      `${where} is an integer enum; only ${INTEGER_ENUM_MEMBERS.join(", ")} may be one, ` +
+        "so decide its Go type before adding it",
+    );
+  }
+  for (const [k, v] of Object.entries(node)) {
+    refuseIntegerEnums(v, k, `${where}/${k}`);
+  }
+}
+
 /**
  * The pre-load step: the document as oapi-codegen should read it. It returns
  * a new document and leaves `spec` unchanged.
@@ -458,18 +490,20 @@ export function preload(spec, operations) {
     if (!reached.has(name)) delete schemas[name];
   }
 
+  refuseIntegerEnums(out, "", "#");
   rewriteTree(out, (node) => {
     // The generator does not read if, then and else.
     if ("if" in node || "then" in node || "else" in node) {
       const { if: _i, then: _t, else: _e, ...rest } = node;
       return rest;
     }
-    // An integer of one value, a `const` or a one-value `enum`: a plain
-    // integer. The generator would declare a type and a constant for the
-    // one value, which say nothing a caller can choose between.
+    // An integer `const`, or an `enum` on snapshot_version alone (refused
+    // elsewhere above): a plain integer. The generator would declare a type and a constant for each
+    // value, such as PublicReportSnapshotSnapshotVersionN1, which say
+    // nothing an int does not, and a later value decodes like any integer.
     if (
       node.type === "integer" &&
-      ("const" in node || (Array.isArray(node.enum) && node.enum.length === 1))
+      ("const" in node || Array.isArray(node.enum))
     ) {
       const { const: _c, enum: _n, ...rest } = node;
       return rest;

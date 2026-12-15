@@ -33,7 +33,14 @@ func run(ctx context.Context, client *allisall.Client) error {
 		return err
 	}
 	for _, rate := range table.Models {
-		fmt.Printf("%s: %s in, %s out, per 1,000 tokens in %s\n", rate.Model, rate.InputPer1K, rate.OutputPer1K, table.Currency)
+		fmt.Printf("%s: %s in, %s out, per million tokens in %s\n", rate.Model, rate.InputPerMillion, rate.OutputPerMillion, table.Currency)
+		// A cache rate is nil when unset.
+		if rate.CacheReadPerMillion != nil {
+			fmt.Printf("  cache reads: %s\n", rate.CacheReadPerMillion)
+		}
+		for _, tier := range rate.Tiers {
+			fmt.Printf("  over %d input tokens: %s in, %s out\n", tier.PromptTokensOver, tier.InputPerMillion, tier.OutputPerMillion)
+		}
 	}
 	return nil
 }

@@ -44,10 +44,20 @@ type EventInput struct {
 	Quantity float64 `json:"quantity,omitempty"`
 	// Cost is in Currency, or the workspace's currency. Nil means absent.
 	Cost *Decimal `json:"cost,omitempty"`
-	// TokensIn is the input token count. Nil means absent.
+	// TokensIn is the input token count: every input token, cached or not,
+	// so at least the sum of the three cache counts. Nil means absent.
 	TokensIn *int64 `json:"tokens_in,omitempty"`
 	// TokensOut is the output token count. Nil means absent.
 	TokensOut *int64 `json:"tokens_out,omitempty"`
+	// TokensInCacheRead is the input tokens read from a prompt cache, part
+	// of TokensIn rather than added to it. Nil means absent.
+	TokensInCacheRead *int64 `json:"tokens_in_cache_read,omitempty"`
+	// TokensInCacheWrite is the input tokens written to the vendor's
+	// shorter-lived cache, part of TokensIn. Nil means absent.
+	TokensInCacheWrite *int64 `json:"tokens_in_cache_write,omitempty"`
+	// TokensInCacheWriteLong is the input tokens written to the vendor's
+	// longer-lived cache, part of TokensIn. Nil means absent.
+	TokensInCacheWriteLong *int64 `json:"tokens_in_cache_write_long,omitempty"`
 	// Model is the model the agent invoked.
 	Model string `json:"model,omitempty"`
 	// Currency is the ISO 4217 code of Cost. Empty means the workspace's

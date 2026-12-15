@@ -28,18 +28,34 @@ func main() {
 }
 
 func run(ctx context.Context, client *allisall.Client) error {
-	// The models replace the whole price table.
+	// The models replace the whole price table. Rates are per million tokens,
+	// and a cache rate left nil is unset.
 	table, err := client.Cost.SetPriceTable(ctx, allisall.PriceTableSet{
 		Models: []allisall.ModelRateInput{
 			{
-				Model:       "claude-sonnet",
-				InputPer1K:  allisall.MustParseDecimal("0.45"),
-				OutputPer1K: allisall.MustParseDecimal("2.25"),
+				Model:                    "claude-haiku-5-5",
+				InputPerMillion:          allisall.MustParseDecimal("0.1"),
+				OutputPerMillion:         allisall.MustParseDecimal("0.5"),
+				CacheReadPerMillion:      new(allisall.MustParseDecimal("0.01")),
+				CacheWritePerMillion:     new(allisall.MustParseDecimal("0.125")),
+				CacheWriteLongPerMillion: new(allisall.MustParseDecimal("0.2")),
+				// An event over 100,000 input tokens is priced at the tier's rates.
+				Tiers: &[]allisall.PriceTierInput{
+					{
+						PromptTokensOver:         100000,
+						InputPerMillion:          allisall.MustParseDecimal("0.5"),
+						OutputPerMillion:         allisall.MustParseDecimal("2.5"),
+						CacheReadPerMillion:      new(allisall.MustParseDecimal("0.05")),
+						CacheWritePerMillion:     new(allisall.MustParseDecimal("0.625")),
+						CacheWriteLongPerMillion: new(allisall.MustParseDecimal("1")),
+					},
+				},
 			},
 			{
-				Model:       "gpt-4o",
-				InputPer1K:  allisall.MustParseDecimal("0.375"),
-				OutputPer1K: allisall.MustParseDecimal("1.5"),
+				// A model without cache rates or tiers leaves them out.
+				Model:            "gpt-4o",
+				InputPerMillion:  allisall.MustParseDecimal("2.5"),
+				OutputPerMillion: allisall.MustParseDecimal("10"),
 			},
 		},
 	})
